@@ -5,6 +5,7 @@ import { aliexpressOrderUrl } from "@/lib/aliexpressOrderUrl";
 import { formatMoney } from "@/lib/format";
 import DeleteOrderButton from "@/components/admin/DeleteOrderButton";
 import PlaceAliExpressOrderButton from "@/components/admin/PlaceAliExpressOrderButton";
+import CopyButton from "@/components/admin/CopyButton";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +33,20 @@ export default async function AdminOrderDetailPage({ params }: { params: { id: s
   if (!order) notFound();
 
   const address = order.shippingAddress;
+  // The address laid out for pasting into AliExpress's checkout, phone included (AliExpress requires one).
+  const addressText = address
+    ? [
+        address.fullName,
+        address.line1,
+        address.line2,
+        [address.city, address.region, address.postalCode].filter(Boolean).join(", "),
+        address.country,
+        order.customerPhone ? `Phone: ${order.customerPhone}` : null,
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : "";
+  const supplierItems = order.items.filter((i) => i.supplier?.aliexpressUrl).length;
 
   return (
     <div className="max-w-4xl">
@@ -97,7 +112,10 @@ export default async function AdminOrderDetailPage({ params }: { params: { id: s
         </section>
 
         <section className="card p-5">
-          <h2 className="font-serif text-lg mb-3">Shipping to</h2>
+          <div className="flex items-baseline justify-between gap-3 mb-3">
+            <h2 className="font-serif text-lg">Shipping to</h2>
+            {address && <CopyButton text={addressText} label="Copy address" />}
+          </div>
           {address ? (
             <address className="text-sm not-italic leading-relaxed text-stone-600">
               {address.fullName && <div>{address.fullName}</div>}
@@ -113,29 +131,64 @@ export default async function AdminOrderDetailPage({ params }: { params: { id: s
       </div>
 
       <section className="card p-5 mb-8">
-        <h2 className="font-serif text-lg mb-3">Items</h2>
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-stone-500 border-b border-stone-200">
-              <th className="py-2">Item</th>
-              <th className="py-2">SKU</th>
-              <th className="py-2 text-right">Qty</th>
-              <th className="py-2 text-right">Unit</th>
-              <th className="py-2 text-right">Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {order.items.map((item, i) => (
-              <tr key={`${item.sku ?? item.title}-${i}`} className="border-b border-stone-100">
-                <td className="py-2">{item.title}</td>
-                <td className="py-2 text-stone-500 font-mono text-xs">{item.sku ?? "—"}</td>
-                <td className="py-2 text-right">{item.quantity}</td>
-                <td className="py-2 text-right">{formatMoney(item.unitPriceCents, order.currency)}</td>
-                <td className="py-2 text-right">{formatMoney(item.lineTotalCents, order.currency)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+          <h2 className="font-serif text-lg">Items</h2>
+          {supplierItems > 0 && !order.aliexpressOrderId && (
+            <p className="text-xs text-stone-500">To order by hand: open each item on AliExpress, pick the options shown, and ship to the address above.</p>
+          )}
+        </div>
+        <ul className="divide-y divide-stone-100 border-y border-stone-100">
+          {order.items.map((item, i) => {
+            const s = item.supplier;
+            return (
+              <li key={`${item.sku ?? item.title}-${i}`} className="py-4 flex gap-4 items-start">
+                <div className="relative w-16 h-16 shrink-0 bg-stone-100 overflow-hidden">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- admin thumbnail; supplier CDN */}
+                  {s?.imageUrl && <img src={s.imageUrl} alt="" className="w-full h-full object-cover" />}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm">
+                    {s ? (
+                      <Link href={`/admin/products/${s.productId}`} className="hover:underline">
+                        {item.title}
+                      </Link>
+                    ) : (
+                      item.title
+                    )}
+                  </p>
+                  {s && s.options.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mt-1.5">
+                      {s.options.map((o) => (
+                        <span key={o.name} className="text-xs border border-stone-300 px-2 py-0.5">
+                          <span className="text-stone-500">{o.name}:</span> <span className="font-medium">{o.value}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <p className="text-xs text-stone-400 mt-1.5 font-mono">
+                    {item.sku ?? "—"}
+                    {s?.aliexpressSkuId && <> · AliExpress SKU {s.aliexpressSkuId}</>}
+                  </p>
+                </div>
+                <div className="text-right text-sm shrink-0 space-y-1">
+                  <p>
+                    <span className="text-stone-500">Qty</span> <span className="font-medium">{item.quantity}</span>
+                  </p>
+                  <p className="text-stone-500 text-xs">
+                    {formatMoney(item.unitPriceCents, order.currency)} · {formatMoney(item.lineTotalCents, order.currency)}
+                  </p>
+                  {s?.aliexpressUrl ? (
+                    <a href={s.aliexpressUrl} target="_blank" rel="noopener noreferrer" className="btn-secondary text-xs px-3 py-1.5 inline-block mt-1">
+                      Open on AliExpress ↗
+                    </a>
+                  ) : (
+                    <p className="text-xs text-stone-400 mt-1">{s ? "Not an AliExpress item" : "Product no longer exists"}</p>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
 
         <dl className="text-sm mt-4 ml-auto max-w-xs">
           <Row label="Subtotal">{formatMoney(order.subtotalCents, order.currency)}</Row>

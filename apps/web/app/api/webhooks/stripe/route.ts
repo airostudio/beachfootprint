@@ -6,6 +6,8 @@ import { placeAliExpressOrder } from "@/lib/fulfillment/placeAliExpressOrder";
 import { getEmailProvider } from "@/lib/email/getEmailProvider";
 import { orderReference } from "@/lib/orderReference";
 import { formatMoney } from "@/lib/format";
+import { loadSupplierItems } from "@/lib/data/supplierItems";
+import { SITE_URL } from "@/lib/siteUrl";
 
 export const runtime = "nodejs";
 // Payment, stock, email and supplier placement all run in one delivery — give it room, rather than
@@ -220,6 +222,69 @@ async function markOrderPaid(supabase: ReturnType<typeof createServiceRoleSupaba
   const placement = await placeAliExpressOrder(supabase, orderId);
   if (!placement.ok) {
     console.error(`[webhooks/stripe] order ${orderId} PAID but AliExpress placement failed: ${placement.error}`);
+  }
+
+  const placementNote = placement.ok && placement.aliexpressOrderId
+    ? `Placed with AliExpress automatically (AliExpress order ${placement.aliexpressOrderId}) — it still needs paying in your AliExpress account.`
+    : `Not placed with AliExpress automatically${placement.ok ? "" : ` (${placement.error})`}. Order each item below by hand, picking the options shown.`;
+  await notifyStoreOfOrder(supabase, order.tenant_id as string, orderId, formatMoney(order.total as number, (session.currency ?? "usd").toUpperCase()), placementNote);
+}
+
+/**
+ * Emails the store owner (Admin → Payments → contact email) about a paid order, with each item's
+ * AliExpress link and the exact options to pick, so it can be ordered straight from the inbox.
+ * Like the customer's confirmation, a failure here is logged and never fails the webhook.
+ */
+async function notifyStoreOfOrder(
+  supabase: ReturnType<typeof createServiceRoleSupabaseClient>,
+  tenantId: string,
+  orderId: string,
+  total: string,
+  placementNote: string,
+): Promise<void> {
+  try {
+    const { data: settings } = await supabase.from("tenant_settings").select("contact_email").eq("tenant_id", tenantId).maybeSingle();
+    const to = settings?.contact_email as string | undefined;
+    if (!to) {
+      console.log(`[webhooks/stripe] order ${orderId}: no store contact email set — skipping the new-order email`);
+      return;
+    }
+    const [{ data: itemRows }, { data: orderRow }] = await Promise.all([
+      supabase.from("order_items").select("variant_id, title, quantity").eq("order_id", orderId),
+      supabase.from("orders").select("shipping_address").eq("id", orderId).maybeSingle(),
+    ]);
+    const lines = (itemRows ?? []) as { variant_id: string | null; title: string; quantity: number }[];
+    const supplier = await loadSupplierItems(supabase, lines.map((l) => l.variant_id ?? ""));
+    const a = (orderRow?.shipping_address ?? null) as Record<string, string | null> | null;
+    const address = a
+      ? [a.fullName, a.line1, a.line2, [a.city, a.region, a.postalCode].filter(Boolean).join(", "), a.country, a.phone ? `Phone: ${a.phone}` : null].filter(Boolean)
+      : [];
+
+    await getEmailProvider().sendTransactionalEmail({
+      to,
+      templateKey: "new-order",
+      subject: `New order ${orderReference(orderId)} — ${total}`,
+      data: {
+        orderId,
+        orderReference: orderReference(orderId),
+        total,
+        placementNote,
+        adminUrl: `${SITE_URL}/admin/orders/${orderId}`,
+        address,
+        items: lines.map((l) => {
+          const s = l.variant_id ? supplier.get(l.variant_id) : undefined;
+          return {
+            name: l.title,
+            quantity: l.quantity,
+            options: s?.options.map((o) => `${o.name}: ${o.value}`).join(" · ") || null,
+            aliexpressUrl: s?.aliexpressUrl ?? null,
+            imageUrl: s?.imageUrl ?? null,
+          };
+        }),
+      },
+    });
+  } catch (error) {
+    console.error(`[webhooks/stripe] order ${orderId}: new-order email failed: ${error instanceof Error ? error.message : error}`);
   }
 }
 
