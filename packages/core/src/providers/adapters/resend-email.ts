@@ -50,6 +50,37 @@ function renderBody(email: TransactionalEmail): { subject: string; html: string 
           `<p>Reply directly to ${esc(data.from)}. The message is also in Admin → Support.</p>`,
       };
     }
+    case "new-order": {
+      // To the store owner: everything needed to order each item on AliExpress by hand.
+      const items = Array.isArray(data.items)
+        ? (data.items as Array<{ name: string; quantity: number; options?: string | null; aliexpressUrl?: string | null; imageUrl?: string | null }>)
+        : [];
+      const rows = items
+        .map((item) => {
+          const link = safeUrl(item.aliexpressUrl);
+          const image = safeUrl(item.imageUrl);
+          return (
+            `<tr>` +
+            `<td style="padding:8px 12px 8px 0;vertical-align:top">${image ? `<img src="${esc(image)}" width="64" height="64" alt="" style="object-fit:cover;display:block">` : ""}</td>` +
+            `<td style="padding:8px 0;vertical-align:top"><strong>${esc(item.quantity)} × ${esc(item.name)}</strong>` +
+            `${item.options ? `<br><span style="color:#555">${esc(item.options)}</span>` : ""}` +
+            `<br>${link ? `<a href="${esc(link)}">Open on AliExpress</a>` : `<span style="color:#888">Not an AliExpress item</span>`}</td>` +
+            `</tr>`
+          );
+        })
+        .join("");
+      const address = Array.isArray(data.address) ? (data.address as unknown[]).map(esc).join("<br>") : "";
+      const adminUrl = safeUrl(data.adminUrl);
+      return {
+        subject: email.subject ?? `New order ${String(data.orderReference ?? "")}`.trim(),
+        html:
+          `<p>New order <strong>${esc(data.orderReference ?? data.orderId)}</strong> — ${esc(data.total)}.</p>` +
+          `<p>${esc(data.placementNote)}</p>` +
+          (rows ? `<table style="border-collapse:collapse">${rows}</table>` : "") +
+          (address ? `<p><strong>Ship to</strong><br>${address}</p>` : "") +
+          (adminUrl ? `<p><a href="${esc(adminUrl)}">View the order in Admin</a></p>` : ""),
+      };
+    }
     default:
       return { subject: email.subject ?? email.templateKey, html: `<pre>${esc(JSON.stringify(data, null, 2))}</pre>` };
   }

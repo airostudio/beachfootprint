@@ -1,5 +1,6 @@
 import "server-only";
 import { db, getTenantId } from "./client";
+import { loadSupplierItems, type SupplierItemInfo } from "./supplierItems";
 
 export interface DashboardKpis {
   revenueCents30d: number;
@@ -181,6 +182,8 @@ export async function getAdminOrders(limit = 200): Promise<AdminOrdersPage> {
 
 export interface AdminOrderItem {
   title: string;
+  /** Where to buy it on AliExpress and which options to pick; null when the variant no longer exists. */
+  supplier: SupplierItemInfo | null;
   sku: string | null;
   quantity: number;
   unitPriceCents: number;
@@ -254,7 +257,7 @@ export async function getAdminOrder(id: string): Promise<AdminOrderDetail | null
   const row = order as unknown as OrderDetailRow;
 
   const [{ data: itemRows }, { data: paymentRows }, { data: eventRows }, { data: customer }] = await Promise.all([
-    supabase.from("order_items").select("title, sku, quantity, unit_price, line_total").eq("order_id", id),
+    supabase.from("order_items").select("variant_id, title, sku, quantity, unit_price, line_total").eq("order_id", id),
     supabase.from("payments").select("provider, provider_ref, status, amount, created_at").eq("order_id", id).order("created_at"),
     supabase
       .from("fulfillment_logs")
@@ -266,9 +269,17 @@ export async function getAdminOrder(id: string): Promise<AdminOrderDetail | null
       : Promise.resolve({ data: null }),
   ]);
 
-  const items = ((itemRows ?? []) as { title: string; sku: string | null; quantity: number; unit_price: number; line_total: number }[]).map(
-    (i) => ({ title: i.title, sku: i.sku, quantity: i.quantity, unitPriceCents: i.unit_price, lineTotalCents: i.line_total }),
-  );
+  type ItemRow = { variant_id: string | null; title: string; sku: string | null; quantity: number; unit_price: number; line_total: number };
+  const itemList = (itemRows ?? []) as ItemRow[];
+  const supplierItems = await loadSupplierItems(supabase, itemList.map((i) => i.variant_id ?? ""));
+  const items = itemList.map((i) => ({
+    title: i.title,
+    supplier: (i.variant_id && supplierItems.get(i.variant_id)) || null,
+    sku: i.sku,
+    quantity: i.quantity,
+    unitPriceCents: i.unit_price,
+    lineTotalCents: i.line_total,
+  }));
   const address = (row.shipping_address ?? null) as OrderAddress | null;
   const person = customer as unknown as { email: string; name: string | null; phone: string | null } | null;
 
