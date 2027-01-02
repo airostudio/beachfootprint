@@ -31,26 +31,35 @@ interface VariantRow {
   option3_value: string | null;
 }
 
+/** `.in()` becomes a query-string filter, so long id lists are fetched in slices. */
+async function inChunks<T>(ids: string[], fetchSlice: (slice: string[]) => PromiseLike<{ data: unknown }>): Promise<T[]> {
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data } = await fetchSlice(ids.slice(i, i + 150));
+    out.push(...((data ?? []) as T[]));
+  }
+  return out;
+}
+
 /** Keyed by variant id. Variants that no longer exist are simply absent. */
 export async function loadSupplierItems(supabase: SupabaseClient, variantIds: string[]): Promise<Map<string, SupplierItemInfo>> {
   const result = new Map<string, SupplierItemInfo>();
   const ids = [...new Set(variantIds.filter(Boolean))];
   if (ids.length === 0) return result;
 
-  const { data: variantData } = await supabase
-    .from("product_variants")
-    .select("id, product_id, title, supplier, supplier_product_id, supplier_sku_id, image_url, option1_name, option1_value, option2_name, option2_value, option3_name, option3_value")
-    .in("id", ids);
-  const variants = (variantData ?? []) as VariantRow[];
+  const variants = await inChunks<VariantRow>(ids, (slice) =>
+    supabase
+      .from("product_variants")
+      .select("id, product_id, title, supplier, supplier_product_id, supplier_sku_id, image_url, option1_name, option1_value, option2_name, option2_value, option3_name, option3_value")
+      .in("id", slice),
+  );
 
   // The product's first photo stands in for variants without a colour photo of their own.
-  const { data: mediaData } = await supabase
-    .from("product_media")
-    .select("product_id, url, position")
-    .in("product_id", [...new Set(variants.map((v) => v.product_id))])
-    .order("position");
+  const media = await inChunks<{ product_id: string; url: string }>([...new Set(variants.map((v) => v.product_id))], (slice) =>
+    supabase.from("product_media").select("product_id, url, position").in("product_id", slice).order("position"),
+  );
   const firstImage = new Map<string, string>();
-  for (const m of (mediaData ?? []) as { product_id: string; url: string }[]) {
+  for (const m of media) {
     if (!firstImage.has(m.product_id) && isDisplayableImageUrl(m.url)) firstImage.set(m.product_id, m.url);
   }
 
