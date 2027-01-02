@@ -86,6 +86,8 @@ export interface AdminOrderSummary {
   customerPhone: string | null;
   shippingAddress: OrderAddress | null;
   itemCount: number;
+  /** The items, with AliExpress links — filled in for the Orders list. */
+  lines?: AdminOrderListLine[];
   trackingNumber: string | null;
   aliexpressOrderId: string | null;
   hasStockShortfall: boolean;
@@ -141,16 +143,29 @@ export async function getAdminOrders(limit = 200): Promise<AdminOrdersPage> {
   const customerIds = [...new Set(rows.map((r) => r.customer_id).filter((id): id is string => Boolean(id)))];
 
   const [{ data: itemRows }, { data: customerRows }, { data: shortfallRows }] = await Promise.all([
-    supabase.from("order_items").select("order_id, quantity").in("order_id", orderIds),
+    supabase.from("order_items").select("order_id, variant_id, title, quantity").in("order_id", orderIds),
     customerIds.length > 0
       ? supabase.from("customers").select("id, email, name, phone").in("id", customerIds)
       : Promise.resolve({ data: [] as { id: string; email: string; name: string | null; phone: string | null }[] }),
     supabase.from("fulfillment_logs").select("order_id").eq("event", "stock_shortfall").in("order_id", orderIds),
   ]);
 
+  type ListItemRow = { order_id: string; variant_id: string | null; title: string; quantity: number };
+  const listItems = (itemRows ?? []) as ListItemRow[];
+  const supplierItems = await loadSupplierItems(supabase, listItems.map((i) => i.variant_id ?? ""));
   const itemsByOrder = new Map<string, number>();
-  for (const item of ((itemRows ?? []) as { order_id: string; quantity: number }[])) {
+  const linesByOrder = new Map<string, AdminOrderListLine[]>();
+  for (const item of listItems) {
     itemsByOrder.set(item.order_id, (itemsByOrder.get(item.order_id) ?? 0) + item.quantity);
+    const s = item.variant_id ? supplierItems.get(item.variant_id) : undefined;
+    const lines = linesByOrder.get(item.order_id) ?? [];
+    lines.push({
+      title: item.title,
+      quantity: item.quantity,
+      options: s?.options.map((o) => `${o.name}: ${o.value}`).join(" · ") || null,
+      aliexpressUrl: s?.aliexpressUrl ?? null,
+    });
+    linesByOrder.set(item.order_id, lines);
   }
   const customerById = new Map(
     ((customerRows ?? []) as { id: string; email: string; name: string | null; phone: string | null }[]).map((c) => [c.id, c]),
@@ -172,12 +187,21 @@ export async function getAdminOrders(limit = 200): Promise<AdminOrdersPage> {
       customerPhone: customer?.phone ?? address?.phone ?? null,
       shippingAddress: address,
       itemCount: itemsByOrder.get(r.id) ?? 0,
+      lines: linesByOrder.get(r.id) ?? [],
       trackingNumber: r.tracking_number,
       aliexpressOrderId: r.aliexpress_order_id,
       hasStockShortfall: shortfallOrderIds.has(r.id),
     };
   });
   return { orders, truncated };
+}
+
+/** One item in the Orders list: enough to order it on AliExpress without opening the order. */
+export interface AdminOrderListLine {
+  title: string;
+  quantity: number;
+  options: string | null;
+  aliexpressUrl: string | null;
 }
 
 export interface AdminOrderItem {

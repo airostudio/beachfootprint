@@ -77,7 +77,7 @@ export default async function AdminOrdersPage() {
           </thead>
           <tbody>
             {orders.map((o) => (
-              <tr key={o.id} className="border-b border-stone-100">
+              <tr key={o.id} className="border-b border-stone-100 align-top">
                 <td className="py-2 font-mono text-xs">
                   <Link href={`/admin/orders/${o.id}`} className="underline">
                     {o.id.slice(0, 8)}
@@ -125,7 +125,34 @@ export default async function AdminOrdersPage() {
                     "—"
                   )}
                 </td>
-                <td className="py-2 text-stone-500">{o.itemCount}</td>
+                <td className="py-2 text-stone-500 align-top min-w-[16rem] max-w-md">
+                  {(o.lines ?? []).length === 0 ? (
+                    o.itemCount
+                  ) : (
+                    <ul className="space-y-1.5">
+                      {(o.lines ?? []).slice(0, 3).map((line, i) => (
+                        <li key={i} className="text-xs leading-snug">
+                          <span className="text-ink-900">
+                            {line.quantity} × <span title={line.title}>{line.title.length > 48 ? `${line.title.slice(0, 46)}…` : line.title}</span>
+                          </span>
+                          {line.options && <span className="block text-stone-500">{line.options}</span>}
+                          {line.aliexpressUrl && (
+                            <a href={line.aliexpressUrl} target="_blank" rel="noopener noreferrer" className="underline text-ink-800 hover:text-ink-950">
+                              Open on AliExpress ↗
+                            </a>
+                          )}
+                        </li>
+                      ))}
+                      {(o.lines ?? []).length > 3 && (
+                        <li className="text-xs">
+                          <Link href={`/admin/orders/${o.id}`} className="underline">
+                            +{(o.lines ?? []).length - 3} more
+                          </Link>
+                        </li>
+                      )}
+                    </ul>
+                  )}
+                </td>
                 <td className={`py-2 ${STATUS_STYLES[o.status] ?? "text-stone-500"}`}>{o.status.replace(/_/g, " ")}</td>
                 <td className="py-2 text-stone-500">
                   {o.trackingNumber ? (
@@ -142,9 +169,9 @@ export default async function AdminOrdersPage() {
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-xs underline mr-3"
-                      title="Open this order in AliExpress"
+                      title="The order already placed with AliExpress"
                     >
-                      AliExpress ↗
+                      Placed order ↗
                     </a>
                   )}
                   <DeleteOrderButton orderId={o.id} status={o.status} />
